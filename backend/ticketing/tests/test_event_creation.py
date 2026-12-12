@@ -47,3 +47,20 @@ class EventCreationTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertFalse(apps.get_model("ticketing", "Event").objects.exists())
+
+    def test_duplicate_codes_return_a_conflict_and_preserve_the_original_event(self):
+        admin = get_user_model().objects.create_user(username="organiser", is_staff=True)
+        self.client.force_authenticate(user=admin)
+        created = self.client.post("/api/events", self.payload, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        events = apps.get_model("ticketing", "Event").objects
+        original = events.values().get()
+
+        for code in ("MUM-TECH", " mum-tech "):
+            with self.subTest(code=code):
+                duplicate = {**self.payload, "code": code, "name": "Another meetup"}
+                response = self.client.post("/api/events", duplicate, format="json")
+
+                self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+                self.assertIn("code", response.data)
+                self.assertEqual(list(events.values()), [original])
