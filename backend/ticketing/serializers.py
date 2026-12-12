@@ -4,8 +4,17 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from .models import Booking, Event
+
+
+class LoginSerializer(TokenObtainPairSerializer):
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        token["is_staff"] = user.is_staff
+        return token
 
 
 class RegistrationSerializer(serializers.ModelSerializer):

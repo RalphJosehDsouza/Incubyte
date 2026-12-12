@@ -1,6 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { request } from "./api";
 import { EventBoard, MyBookings } from "./Tickets";
+import { AdminDashboard } from "./AdminDashboard";
+
+function hasStaffClaim(token: string) {
+  try {
+    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(payload)).is_staff === true;
+  } catch { return false; }
+}
 
 function AuthForm({ onLogin, notice }: { onLogin: (value: string) => void; notice: string }) {
   const [register, setRegister] = useState(false);
@@ -43,7 +51,7 @@ function AuthForm({ onLogin, notice }: { onLogin: (value: string) => void; notic
 
 export function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem("ticket-access") || "");
-  const [page, setPage] = useState<"events" | "bookings">("events");
+  const [page, setPage] = useState<"events" | "bookings" | "admin">("events");
   const [notice, setNotice] = useState("");
   function signOut(message = "") {
     sessionStorage.removeItem("ticket-access");
@@ -59,11 +67,14 @@ export function App() {
       {token && <nav aria-label="Main navigation">
         <button aria-current={page === "events" ? "page" : undefined} onClick={() => setPage("events")}>Events</button>
         <button aria-current={page === "bookings" ? "page" : undefined} onClick={() => setPage("bookings")}>My Bookings</button>
+        {hasStaffClaim(token) && <button aria-current={page === "admin" ? "page" : undefined}
+          onClick={() => setPage("admin")}>Manage events</button>}
         <button onClick={() => signOut()}>Sign out</button>
       </nav>}
     </div></header>
     {!token ? <AuthForm notice={notice} onLogin={value => {
       sessionStorage.setItem("ticket-access", value); setToken(value); setNotice("");
-    }} /> : page === "events" ? <EventBoard token={token} /> : <MyBookings token={token} />}
+    }} /> : page === "admin" && hasStaffClaim(token) ? <AdminDashboard token={token} />
+      : page === "bookings" ? <MyBookings token={token} /> : <EventBoard token={token} />}
   </>;
 }

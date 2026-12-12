@@ -29,11 +29,13 @@ class EventListCreateView(ListCreateAPIView):
     serializer_class = EventSerializer
 
     def get_permissions(self):
-        if self.request.method in SAFE_METHODS:
+        if self.request.method in SAFE_METHODS and self.request.query_params.get("scope") != "all":
             return [IsAuthenticated()]
         return [IsAdminUser()]
 
     def get_queryset(self):
+        if self.request.query_params.get("scope") == "all":
+            return Event.objects.order_by("starts_at", "id")
         return upcoming_events()
 
 

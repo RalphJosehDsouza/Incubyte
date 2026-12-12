@@ -40,6 +40,8 @@ def main():
         ]
         settings.ROOT_URLCONF = __name__
         call_command("migrate", verbosity=0, interactive=False)
+        from django.contrib.auth import get_user_model
+        get_user_model().objects.create_user(username="organiser", password="Admin-walkthrough-42", is_staff=True)
         for code, name, venue in [("JAZZ", "Jazz Night", "Bandra Hall"), ("TALK", "Tech Talk", "Fort Hall")]:
             Event.objects.create(code=code, name=name, venue=venue, category="live",
                                  starts_at=timezone.now() + timedelta(days=2), ticket_price_paise=12550,

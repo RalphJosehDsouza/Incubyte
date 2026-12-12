@@ -22,20 +22,23 @@ export interface Booking {
   status: "confirmed" | "cancelled";
 }
 
-export async function request<T>(path: string, token = "", body?: object, signal?: AbortSignal): Promise<T> {
+export function request(path: string, token: string, body: undefined, signal: undefined, method: "DELETE"): Promise<void>;
+export function request<T>(path: string, token?: string, body?: object, signal?: AbortSignal, method?: "PUT"): Promise<T>;
+export async function request<T>(path: string, token = "", body?: object, signal?: AbortSignal,
+  method = body ? "POST" : "GET"): Promise<T | void> {
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (body) headers.set("Content-Type", "application/json");
   const response = await fetch(`/api/${path}`, {
-    method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body), signal,
+    method, headers, body: body && JSON.stringify(body), signal,
   });
-  if (response.ok) return response.json();
+  if (response.ok) return response.status === 204 ? undefined : response.json();
   if (response.status === 401 && token && sessionStorage.getItem("ticket-access") === token) {
     window.dispatchEvent(new Event("ticket-session-expired"));
   }
   const errors = await response.json().catch(() => ({}));
   const message = Object.entries(errors)
-    .filter(([key]) => key !== "code" && key !== "messages")
+    .filter(([key]) => key !== "messages" && !(key === "code" && errors.detail))
     .map(([key, value]) => key === "detail" ? String(value) : `${key}: ${value}`).join(" ");
   throw new Error(message || `Request failed (${response.status}). Please try again.`);
 }

@@ -32,5 +32,6 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
 }
 USE_TZ = True
+SIMPLE_JWT = {"TOKEN_OBTAIN_SERIALIZER": "ticketing.serializers.LoginSerializer"}
 TIME_ZONE = "UTC"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
