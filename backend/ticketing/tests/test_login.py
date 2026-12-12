@@ -14,3 +14,13 @@ class LoginTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         token = AccessToken(response.data["access"])
         self.assertEqual(str(token["user_id"]), str(user.pk))
+
+    def test_wrong_password_returns_no_tokens(self):
+        get_user_model().objects.create_user(username="buyer", password="correct-password")
+        response = self.client.post(
+            "/api/auth/login", {"username": "buyer", "password": "wrong-password"}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn("access", response.data)
+        self.assertNotIn("refresh", response.data)
