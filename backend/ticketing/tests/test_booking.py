@@ -87,7 +87,91 @@ class BookingTests(APITestCase):
         self.assertFalse(booking_model.objects.exists())
 
 
+class BookingHistoryTests(APITestCase):
+    def setUp(self):
+        self.event = create_event(5)
+        self.owner = get_user_model().objects.create_user(username="owner")
+        self.other = get_user_model().objects.create_user(username="other", is_staff=True)
+        self.client.force_authenticate(user=self.owner)
+        self.book_url = f"/api/events/{self.event.pk}/book"
+        response = self.client.post(self.book_url, {"tickets": 2}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.cancel_url = f"/api/bookings/{response.data['id']}/cancel"
+        self.history_url = "/api/bookings/me"
+
+    def test_history_keeps_cancelled_and_confirmed_purchases_at_the_original_price(self):
+        cancelled = self.client.post(self.cancel_url)
+        self.assertEqual(cancelled.status_code, 200)
+        self.assertEqual(cancelled.data["status"], "cancelled")
+        Event.objects.filter(pk=self.event.pk).update(ticket_price_paise=20000)
+        self.client.post(self.book_url, {"tickets": 1}, format="json")
+        self.client.force_authenticate(user=self.other)
+        self.client.post(self.book_url, {"tickets": 1}, format="json")
+        self.client.force_authenticate(user=self.owner)
+        history = self.client.get(self.history_url)
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual([(b["status"], b["total_price"]) for b in history.data],
+                         [("confirmed", "200.00"), ("cancelled", "251.00")])
+        self.assertEqual(history.data[0]["event_name"], self.event.name)
+        self.assertIn("starts_at", history.data[0])
+
+    def test_staff_cannot_see_or_cancel_another_users_booking(self):
+        self.client.force_authenticate(user=self.other)
+        history = self.client.get(self.history_url, {"user": self.owner.pk})
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.data, [])
+        self.assertEqual(self.client.post(self.cancel_url).status_code, 404)
+        self.assertEqual(self.client.post("/api/bookings/999999/cancel").status_code, 404)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.available_seats, 3)
+        self.assertEqual(self.event.bookings.get().status, "confirmed")
+
+    def test_visitors_must_login(self):
+        visitor = APIClient()
+        self.assertEqual(visitor.get(self.history_url).status_code, 401)
+        self.assertEqual(visitor.post(self.cancel_url).status_code, 401)
+
+    def test_start_time_is_the_cancellation_deadline(self):
+        for instant in [self.event.starts_at, self.event.starts_at + timedelta(seconds=1)]:
+            with patch("django.utils.timezone.now", return_value=instant):
+                self.assertEqual(self.client.post(self.cancel_url).status_code, 409)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.available_seats, 3)
+        self.assertEqual(self.event.bookings.get().status, "confirmed")
+        with patch("django.utils.timezone.now", return_value=self.event.starts_at - timedelta(microseconds=1)):
+            self.assertEqual(self.client.post(self.cancel_url).status_code, 200)
+        self.assertEqual(self.client.post(self.cancel_url).status_code, 409)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.available_seats, 5)
+
+
 class BookingConcurrencyTests(TransactionTestCase):
+    def test_two_cancellations_restore_tickets_once(self):
+        event = create_event(3)
+        buyer = get_user_model().objects.create_user(username="buyer")
+        client = APIClient()
+        client.force_authenticate(user=buyer)
+        booking = client.post(f"/api/events/{event.pk}/book", {"tickets": 2}, format="json")
+        self.assertEqual(booking.status_code, 201)
+        url = f"/api/bookings/{booking.data['id']}/cancel"
+        start = Barrier(2)
+
+        def cancel():
+            try:
+                worker = APIClient()
+                worker.force_authenticate(user=buyer)
+                start.wait(timeout=10)
+                return worker.post(url).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            requests = [workers.submit(cancel) for _ in range(2)]
+            self.assertCountEqual([request.result() for request in requests], [200, 409])
+        event.refresh_from_db()
+        self.assertEqual(event.available_seats, 3)
+        self.assertEqual(event.bookings.get().status, "cancelled")
+
     def test_two_buyers_compete_for_one_seat(self):
         event = create_event(1)
         buyers = [get_user_model().objects.create_user(username=name) for name in ("first", "second")]

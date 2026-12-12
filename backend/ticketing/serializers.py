@@ -102,10 +102,13 @@ class EventUpdateSerializer(EventSerializer):
 
 
 class BookingSerializer(serializers.ModelSerializer):
+    event_name = serializers.CharField(source="event.name", read_only=True)
+    starts_at = serializers.DateTimeField(source="event.starts_at", read_only=True)
     unit_price = RupeePriceField(source="unit_price_paise", max_digits=19, decimal_places=2, read_only=True)
     total_price = RupeePriceField(source="total_price_paise", max_digits=19, decimal_places=2, read_only=True)
 
     class Meta:
         model = Booking
-        fields = ["id", "user", "event", "tickets", "unit_price", "total_price", "booked_at", "status"]
+        fields = ["id", "user", "event", "event_name", "starts_at", "tickets",
+                  "unit_price", "total_price", "booked_at", "status"]
         read_only_fields = fields

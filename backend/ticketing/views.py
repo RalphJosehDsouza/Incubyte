@@ -1,5 +1,5 @@
 from django.db import connection, transaction
-from django.db.models import F
+from django.db.models import F, Sum
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from rest_framework import status
@@ -89,7 +89,10 @@ class AddSeatsView(GenericAPIView):
 
         field = Event._meta.get_field("available_seats")
         _, max_seats = connection.ops.integer_field_range(field.get_internal_type())
-        if seats > max_seats - event.available_seats:
+        reserved = event.bookings.filter(status=Booking.Status.CONFIRMED).aggregate(
+            tickets=Sum("tickets", default=0)
+        )["tickets"]
+        if seats > max_seats - event.available_seats - reserved:
             raise ValidationError({"seats": "The resulting inventory exceeds the maximum seat count."})
 
         Event.objects.filter(pk=event.pk).update(available_seats=F("available_seats") + seats)
@@ -129,3 +132,33 @@ class BookTicketsView(GenericAPIView):
             unit_price_paise=event.ticket_price_paise, total_price_paise=total,
         )
         return Response(self.get_serializer(booking).data, status=status.HTTP_201_CREATED)
+
+
+class MyBookingsView(ListAPIView):
+    serializer_class = BookingSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Booking.objects.filter(user=self.request.user).select_related("event").order_by("-booked_at", "-pk")
+
+
+class CancelBookingView(GenericAPIView):
+    serializer_class = BookingSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Booking.objects.filter(user=self.request.user).select_related("event")
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        booking = self.get_object()
+        changed = self.get_queryset().filter(
+            pk=booking.pk, status=Booking.Status.CONFIRMED, event__starts_at__gt=timezone.now()
+        ).update(status=Booking.Status.CANCELLED)
+        if not changed:
+            if booking.status == Booking.Status.CANCELLED:
+                raise Conflict({"status": "This booking has already been cancelled."})
+            raise Conflict({"event": "This event has already started."})
+        Event.objects.filter(pk=booking.event_id).update(available_seats=F("available_seats") + booking.tickets)
+        booking.status = Booking.Status.CANCELLED
+        return Response(self.get_serializer(booking).data)
