@@ -1,7 +1,9 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from rest_framework import serializers
+from django.db import transaction
+from rest_framework import serializers, status
+from rest_framework.exceptions import APIException
 
 from .models import Event
 
@@ -35,6 +37,12 @@ class RupeePriceField(serializers.DecimalField):
         return super().to_representation(Decimal(value) / 100)
 
 
+class DuplicateEventCode(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_code = "duplicate_event_code"
+    default_detail = {"code": "An event with this code already exists."}
+
+
 class EventSerializer(serializers.ModelSerializer):
     ticket_price = RupeePriceField(
         source="ticket_price_paise", max_digits=12, decimal_places=2, min_value=0
@@ -43,3 +51,17 @@ class EventSerializer(serializers.ModelSerializer):
     class Meta:
         model = Event
         fields = ["id", "code", "name", "venue", "category", "starts_at", "ticket_price", "available_seats"]
+        extra_kwargs = {"code": {"validators": []}}
+
+    def validate_code(self, value):
+        code = value.strip().upper()
+        if len(code) > self.fields["code"].max_length:
+            raise serializers.ValidationError("Uppercase event code exceeds the maximum length.")
+        return code
+
+    @transaction.atomic
+    def create(self, validated_data):
+        # The configured SQLite IMMEDIATE transaction serializes the lookup and insert.
+        if Event.objects.filter(code__iexact=validated_data["code"]).exists():
+            raise DuplicateEventCode()
+        return super().create(validated_data)
