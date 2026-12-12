@@ -1,6 +1,10 @@
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models import F
 from django.utils import timezone
-from rest_framework.generics import CreateAPIView, ListAPIView, ListCreateAPIView, UpdateAPIView
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import CreateAPIView, GenericAPIView, ListAPIView, ListCreateAPIView, UpdateAPIView
+from rest_framework.mixins import DestroyModelMixin
+from rest_framework.response import Response
 from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAdminUser, IsAuthenticated
 
 from .models import Event
@@ -48,12 +52,37 @@ class EventSearchView(ListAPIView):
         return upcoming_events().filter(**filters)
 
 
-class EventDetailView(UpdateAPIView):
+class EventDetailView(DestroyModelMixin, UpdateAPIView):
     permission_classes = [IsAdminUser]
     serializer_class = EventUpdateSerializer
     queryset = Event.objects.all()
-    http_method_names = ["put", "options"]
+    http_method_names = ["put", "delete", "options"]
+
+    def delete(self, request, *args, **kwargs):
+        return self.destroy(request, *args, **kwargs)
 
     @transaction.atomic
     def put(self, request, *args, **kwargs):
         return super().put(request, *args, **kwargs)
+
+
+class AddSeatsView(GenericAPIView):
+    permission_classes = [IsAdminUser]
+    queryset = Event.objects.all()
+    serializer_class = EventSerializer
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        event = self.get_object()
+        seats = request.data.get("seats") if isinstance(request.data, dict) else None
+        if type(seats) is not int or seats < 1:
+            raise ValidationError({"seats": "Enter a positive whole number of seats."})
+
+        field = Event._meta.get_field("available_seats")
+        _, max_seats = connection.ops.integer_field_range(field.get_internal_type())
+        if seats > max_seats - event.available_seats:
+            raise ValidationError({"seats": "The resulting inventory exceeds the maximum seat count."})
+
+        Event.objects.filter(pk=event.pk).update(available_seats=F("available_seats") + seats)
+        event.refresh_from_db()
+        return Response(self.get_serializer(event).data)
