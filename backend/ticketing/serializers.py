@@ -81,3 +81,16 @@ class EventSerializer(serializers.ModelSerializer):
         if Event.objects.filter(code__iexact=validated_data["code"]).exists():
             raise DuplicateEventCode()
         return super().create(validated_data)
+
+
+class EventUpdateSerializer(EventSerializer):
+    class Meta(EventSerializer.Meta):
+        read_only_fields = ["available_seats"]
+
+    def validate(self, attrs):
+        if "available_seats" in self.initial_data:
+            raise serializers.ValidationError({"available_seats": "Seat inventory cannot be edited here."})
+        conflicts = Event.objects.filter(code__iexact=attrs["code"]).exclude(pk=self.instance.pk)
+        if conflicts.exists():
+            raise DuplicateEventCode()
+        return attrs

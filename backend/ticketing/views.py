@@ -1,9 +1,10 @@
+from django.db import transaction
 from django.utils import timezone
-from rest_framework.generics import CreateAPIView, ListAPIView, ListCreateAPIView
+from rest_framework.generics import CreateAPIView, ListAPIView, ListCreateAPIView, UpdateAPIView
 from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAdminUser, IsAuthenticated
 
 from .models import Event
-from .serializers import EventSearchSerializer, EventSerializer, RegistrationSerializer
+from .serializers import EventSearchSerializer, EventSerializer, EventUpdateSerializer, RegistrationSerializer
 
 
 def upcoming_events():
@@ -45,3 +46,14 @@ class EventSearchView(ListAPIView):
         }
         filters = {lookups[key]: value for key, value in params.validated_data.items() if value != ""}
         return upcoming_events().filter(**filters)
+
+
+class EventDetailView(UpdateAPIView):
+    permission_classes = [IsAdminUser]
+    serializer_class = EventUpdateSerializer
+    queryset = Event.objects.all()
+    http_method_names = ["put", "options"]
+
+    @transaction.atomic
+    def put(self, request, *args, **kwargs):
+        return super().put(request, *args, **kwargs)
