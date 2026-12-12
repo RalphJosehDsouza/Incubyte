@@ -1,14 +1,19 @@
 from django.db import connection, transaction
 from django.db.models import F
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import CreateAPIView, GenericAPIView, ListAPIView, ListCreateAPIView, UpdateAPIView
 from rest_framework.mixins import DestroyModelMixin
 from rest_framework.response import Response
 from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAdminUser, IsAuthenticated
 
-from .models import Event
-from .serializers import EventSearchSerializer, EventSerializer, EventUpdateSerializer, RegistrationSerializer
+from .models import Booking, Event
+from .serializers import (
+    BookingSerializer, Conflict, EventSearchSerializer, EventSerializer,
+    EventUpdateSerializer, RegistrationSerializer,
+)
 
 
 def upcoming_events():
@@ -58,8 +63,12 @@ class EventDetailView(DestroyModelMixin, UpdateAPIView):
     queryset = Event.objects.all()
     http_method_names = ["put", "delete", "options"]
 
+    @transaction.atomic
     def delete(self, request, *args, **kwargs):
-        return self.destroy(request, *args, **kwargs)
+        try:
+            return self.destroy(request, *args, **kwargs)
+        except ProtectedError as error:
+            raise Conflict({"event": "An event with booking history cannot be deleted."}) from error
 
     @transaction.atomic
     def put(self, request, *args, **kwargs):
@@ -86,3 +95,37 @@ class AddSeatsView(GenericAPIView):
         Event.objects.filter(pk=event.pk).update(available_seats=F("available_seats") + seats)
         event.refresh_from_db()
         return Response(self.get_serializer(event).data)
+
+
+class BookTicketsView(GenericAPIView):
+    permission_classes = [IsAuthenticated]
+    queryset = Event.objects.all()
+    serializer_class = BookingSerializer
+
+    @transaction.atomic
+    def post(self, request, *args, **kwargs):
+        event = self.get_object()
+        tickets = request.data.get("tickets") if isinstance(request.data, dict) else None
+        if type(tickets) is not int or tickets < 1:
+            raise ValidationError({"tickets": "Enter a positive whole number of tickets."})
+
+        now = timezone.now()
+        if event.starts_at <= now:
+            raise Conflict({"event": "This event has already started."})
+        if tickets > event.available_seats:
+            raise Conflict({"tickets": "There are not enough available seats."})
+        total = tickets * event.ticket_price_paise
+        _, max_total = connection.ops.integer_field_range("PositiveBigIntegerField")
+        if total > max_total:
+            raise ValidationError({"tickets": "The booking total exceeds the maximum supported amount."})
+
+        reserved = Event.objects.filter(pk=event.pk, starts_at__gt=now, available_seats__gte=tickets).update(
+            available_seats=F("available_seats") - tickets
+        )
+        if not reserved:
+            raise Conflict({"tickets": "These seats are no longer available."})
+        booking = Booking.objects.create(
+            user=request.user, event=event, tickets=tickets,
+            unit_price_paise=event.ticket_price_paise, total_price_paise=total,
+        )
+        return Response(self.get_serializer(booking).data, status=status.HTTP_201_CREATED)

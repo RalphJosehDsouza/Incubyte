@@ -1,5 +1,7 @@
 import os
 from pathlib import Path
+from tempfile import gettempdir
+from uuid import uuid4
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
@@ -19,6 +21,8 @@ DATABASES = {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": BASE_DIR / "db.sqlite3",
         "OPTIONS": {"timeout": 10, "transaction_mode": "IMMEDIATE"},
+        # Independent connections contend for a real SQLite file in concurrency tests.
+        "TEST": {"NAME": str(Path(gettempdir()) / f"incubyte-test-{uuid4().hex}.sqlite3")},
     }
 }
 REST_FRAMEWORK = {

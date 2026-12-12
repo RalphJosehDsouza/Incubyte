@@ -5,7 +5,7 @@ from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 
-from .models import Event
+from .models import Booking, Event
 
 
 class RegistrationSerializer(serializers.ModelSerializer):
@@ -37,8 +37,11 @@ class RupeePriceField(serializers.DecimalField):
         return super().to_representation(Decimal(value) / 100)
 
 
-class DuplicateEventCode(APIException):
+class Conflict(APIException):
     status_code = status.HTTP_409_CONFLICT
+
+
+class DuplicateEventCode(Conflict):
     default_code = "duplicate_event_code"
     default_detail = {"code": "An event with this code already exists."}
 
@@ -88,9 +91,21 @@ class EventUpdateSerializer(EventSerializer):
         read_only_fields = ["available_seats"]
 
     def validate(self, attrs):
+        if attrs["starts_at"] != self.instance.starts_at and self.instance.bookings.exists():
+            raise Conflict({"starts_at": "An event with booking history cannot be rescheduled."})
         if "available_seats" in self.initial_data:
             raise serializers.ValidationError({"available_seats": "Seat inventory cannot be edited here."})
         conflicts = Event.objects.filter(code__iexact=attrs["code"]).exclude(pk=self.instance.pk)
         if conflicts.exists():
             raise DuplicateEventCode()
         return attrs
+
+
+class BookingSerializer(serializers.ModelSerializer):
+    unit_price = RupeePriceField(source="unit_price_paise", max_digits=19, decimal_places=2, read_only=True)
+    total_price = RupeePriceField(source="total_price_paise", max_digits=19, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = Booking
+        fields = ["id", "user", "event", "tickets", "unit_price", "total_price", "booked_at", "status"]
+        read_only_fields = fields
