@@ -43,6 +43,22 @@ class DuplicateEventCode(APIException):
     default_detail = {"code": "An event with this code already exists."}
 
 
+class EventSearchSerializer(serializers.Serializer):
+    name = serializers.CharField(required=False, allow_blank=True)
+    venue = serializers.CharField(required=False, allow_blank=True)
+    category = serializers.CharField(required=False, allow_blank=True)
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+    min_price = RupeePriceField(required=False, max_digits=12, decimal_places=2, min_value=0)
+    max_price = RupeePriceField(required=False, max_digits=12, decimal_places=2, min_value=0)
+
+    def validate(self, attrs):
+        for lower, upper in (("date_from", "date_to"), ("min_price", "max_price")):
+            if lower in attrs and upper in attrs and attrs[upper] < attrs[lower]:
+                raise serializers.ValidationError({upper: f"Must be greater than or equal to {lower}."})
+        return attrs
+
+
 class EventSerializer(serializers.ModelSerializer):
     ticket_price = RupeePriceField(
         source="ticket_price_paise", max_digits=12, decimal_places=2, min_value=0

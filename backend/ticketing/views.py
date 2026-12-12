@@ -3,7 +3,7 @@ from rest_framework.generics import CreateAPIView, ListAPIView, ListCreateAPIVie
 from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAdminUser, IsAuthenticated
 
 from .models import Event
-from .serializers import EventSerializer, RegistrationSerializer
+from .serializers import EventSearchSerializer, EventSerializer, RegistrationSerializer
 
 
 def upcoming_events():
@@ -32,12 +32,16 @@ class EventSearchView(ListAPIView):
     serializer_class = EventSerializer
 
     def get_queryset(self):
-        events = upcoming_events()
-        params = self.request.query_params
-        name = params.get("name", "").strip()
-        venue = params.get("venue", "").strip()
-        if name:
-            events = events.filter(name__icontains=name)
-        if venue:
-            events = events.filter(venue__icontains=venue)
-        return events
+        params = EventSearchSerializer(data=self.request.query_params)
+        params.is_valid(raise_exception=True)
+        lookups = {
+            "name": "name__icontains",
+            "venue": "venue__icontains",
+            "category": "category__iexact",
+            "date_from": "starts_at__date__gte",
+            "date_to": "starts_at__date__lte",
+            "min_price": "ticket_price_paise__gte",
+            "max_price": "ticket_price_paise__lte",
+        }
+        filters = {lookups[key]: value for key, value in params.validated_data.items() if value != ""}
+        return upcoming_events().filter(**filters)
